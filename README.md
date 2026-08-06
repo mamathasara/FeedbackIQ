@@ -8,12 +8,16 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?logo=typescript&logoColor=white)](frontend)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-database-4169E1?logo=postgresql&logoColor=white)](backend)
 [![OpenAI](https://img.shields.io/badge/OpenAI-structured%20outputs-412991?logo=openai&logoColor=white)](backend/app/prompts)
+[![scikit-learn](https://img.shields.io/badge/scikit--learn-knowledge%20distillation-F7931E?logo=scikitlearn&logoColor=white)](backend/app/services/ml_classifier_service.py)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 FeedbackIQ ingests customer feedback — a single note, a pasted batch, or a CSV/XLSX file of
 thousands of rows — and runs it through an AI pipeline that classifies **category, sentiment,
-emotion, theme, urgency, severity, business impact, and customer intent**. Results surface
-through a SaaS-style analytics dashboard with duplicate/contradiction detection.
+emotion, theme, urgency, severity, business impact, and customer intent**. A local ML model,
+distilled from GPT's own past classifications, learns to handle the categories it's confident
+about on its own — so GPT is only called for the feedback that actually needs it, cutting
+LLM cost and latency at scale. Results surface through a SaaS-style analytics dashboard with
+duplicate/contradiction detection.
 
 ---
 
