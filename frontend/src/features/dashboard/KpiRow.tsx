@@ -29,8 +29,8 @@ export function KpiRow({
   isLoading: boolean
   showSeverity?: boolean
 }) {
-  const tileCount = showSeverity ? 4 : 3
-  const gridClass = showSeverity ? 'grid grid-cols-2 gap-4 md:grid-cols-4' : 'grid grid-cols-2 gap-4 md:grid-cols-3'
+  const tileCount = showSeverity ? 5 : 4
+  const gridClass = showSeverity ? 'grid grid-cols-2 gap-4 md:grid-cols-5' : 'grid grid-cols-2 gap-4 md:grid-cols-4'
 
   if (isLoading || !data) {
     return (
@@ -53,6 +53,12 @@ export function KpiRow({
       <Tile label="Urgent Items" value={overview.urgent} index={1} accent="var(--color-urgent)" />
       <Tile label="Avg Confidence" value={`${overview.avg_confidence}%`} index={2} />
       {showSeverity && <Tile label="Avg Severity" value={`${overview.avg_severity}/10`} index={3} />}
+      <Tile
+        label="Needs Review"
+        value={overview.needs_review}
+        index={showSeverity ? 4 : 3}
+        accent={overview.needs_review > 0 ? 'var(--color-watch)' : undefined}
+      />
     </div>
   )
 }

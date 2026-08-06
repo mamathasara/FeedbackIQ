@@ -16,6 +16,7 @@ import { EmotionDistributionCard } from '@/features/dashboard/EmotionDistributio
 import { TopThemesCard } from '@/features/dashboard/TopThemesCard'
 import { FeatureRequestRankingCard } from '@/features/dashboard/FeatureRequestRankingCard'
 import { BugLeaderboardCard } from '@/features/dashboard/BugLeaderboardCard'
+import { MLGptSplitCard } from '@/features/dashboard/MLGptSplitCard'
 
 function StatTile({ label, value }: { label: string; value: string | number }) {
   return (
@@ -111,6 +112,7 @@ export function AdminPage() {
             <FeatureRequestRankingCard data={dashboard?.data} isLoading={dashboardLoading} />
             <BugLeaderboardCard data={dashboard?.data} isLoading={dashboardLoading} />
           </div>
+          <MLGptSplitCard data={dashboard?.data} isLoading={dashboardLoading} />
         </div>
       </div>
 

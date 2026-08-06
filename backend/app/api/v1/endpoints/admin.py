@@ -4,19 +4,22 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.security import require_admin
 from app.db.models.feedback import Feedback
 from app.db.models.prediction import AIPrediction
 from app.db.models.upload import Upload
 from app.db.models.user import User
 from app.db.session import get_db
-from app.repositories import feedback_repo, upload_repo, user_repo
+from app.prompts import classifier_prompt
+from app.repositories import feedback_repo, prediction_repo, upload_repo, user_repo
 from app.schemas.auth import UserOut
 from app.schemas.feedback import FeedbackOut, PredictionOut
 from app.schemas.upload import UploadOut
-from app.services import dashboard_service
+from app.services import ai_service, dashboard_service, ml_classifier_service
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+settings = get_settings()
 
 
 @router.get("/users", response_model=list[UserOut])
@@ -136,6 +139,56 @@ def get_any_feedback(feedback_id: uuid.UUID, db: Session = Depends(get_db), _adm
     item = FeedbackOut.model_validate(row)
     item.prediction = PredictionOut.model_validate(current) if current else None
     return item
+
+
+@router.post("/feedback/{feedback_id}/confirm", response_model=PredictionOut)
+def confirm_feedback_prediction_as_admin(
+    feedback_id: uuid.UUID, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+):
+    """Admin equivalent of the "trust it" action — reviewing across every user's flagged
+    items is exactly the admin cross-user view's job, so this isn't restricted to the
+    feedback's own owner the way the regular /feedback/{id}/confirm endpoint is."""
+    row = db.get(Feedback, feedback_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback not found")
+    prediction = feedback_repo.current_prediction_for(db, feedback_id)
+    if prediction is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No prediction to confirm")
+    return prediction_repo.mark_reviewed(db, prediction)
+
+
+@router.post("/feedback/{feedback_id}/rerun", response_model=PredictionOut)
+def rerun_feedback_as_admin(
+    feedback_id: uuid.UUID,
+    force_gpt: bool = False,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Admin equivalent of /feedback/{id}/rerun, including the "ask GPT instead" action
+    (force_gpt=true bypasses the ML gate entirely — see the regular endpoint's docstring)."""
+    row = db.get(Feedback, feedback_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback not found")
+
+    text = row.cleaned_text or row.raw_text
+    if force_gpt:
+        result, processing_ms, raw_failed = ai_service.classify_batch([{"id": str(row.id), "text": text}])[0]
+        source, ml_confidence = "GPT", None
+    else:
+        result, processing_ms, raw_failed, source, ml_confidence = ml_classifier_service.classify_with_gate(
+            str(row.id), text
+        )
+    return prediction_repo.save_prediction(
+        db,
+        feedback_id=row.id,
+        result=result,
+        processing_time_ms=processing_ms,
+        prompt_version=classifier_prompt.PROMPT_VERSION,
+        model_name=settings.openai_model,
+        raw_llm_response=raw_failed,
+        prediction_source=source,
+        ml_confidence=ml_confidence,
+    )
 
 
 @router.delete("/feedback/{feedback_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -25,6 +25,8 @@ export interface Prediction {
   processing_time_ms: number | null
   prompt_version: string
   model_name: string
+  prediction_source: 'ML' | 'GPT'
+  ml_confidence: number | null
   created_at: string
 }
 
@@ -79,6 +81,7 @@ export interface DashboardData {
     avg_severity: number
     duplicate_groups: number
     contradictions: number
+    needs_review: number
   }
   category_breakdown: { category: string; count: number }[]
   sentiment_distribution: { sentiment: string; count: number }[]
@@ -93,6 +96,25 @@ export interface DashboardData {
     latest_occurrence: string | null
   }[]
   key_signals: KeySignal[]
+  // Optional: absent on any dashboard snapshot cached before this field was added —
+  // dashboard_snapshots is a precomputed cache, not regenerated retroactively.
+  ml_vs_gpt?: {
+    total_predictions: number
+    ml_handled: number
+    gpt_handled: number
+    ml_percentage: number
+    gpt_percentage: number
+    avg_ml_confidence: number | null
+    ml_trusted: number
+    ml_needs_review: number
+    ml_trusted_percentage: number
+    ml_needs_review_percentage: number
+  }
+}
+
+export interface SingleFeedbackResponse {
+  feedback: Feedback
+  prediction: Prediction
 }
 
 export interface DashboardResponse {

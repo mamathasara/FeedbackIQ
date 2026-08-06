@@ -1,8 +1,8 @@
 import { apiClient } from './client'
-import type { Upload, UploadStatus } from './types'
+import type { SingleFeedbackResponse, Upload, UploadStatus } from './types'
 
 export async function submitSingleFeedback(text: string) {
-  const res = await apiClient.post('/feedback/single', { text })
+  const res = await apiClient.post<SingleFeedbackResponse>('/feedback/single', { text })
   return res.data
 }
 

@@ -4,8 +4,13 @@ import { Drawer } from '@/components/ui/Drawer'
 import { Button } from '@/components/ui/Button'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { useUiStore } from '@/store/uiStore'
-import { fetchFeedbackById, rerunFeedback } from '@/api/feedback'
-import { fetchFeedbackByIdAsAdmin } from '@/api/admin'
+import { confirmPrediction, fetchFeedbackById, reclassifyWithGpt, rerunFeedback } from '@/api/feedback'
+import {
+  confirmPredictionAsAdmin,
+  fetchFeedbackByIdAsAdmin,
+  reclassifyWithGptAsAdmin,
+  rerunFeedbackAsAdmin,
+} from '@/api/admin'
 import { formatDateTime } from '@/lib/formatters'
 import { PredictionSummary } from '@/features/feedback/PredictionSummary'
 
@@ -23,14 +28,36 @@ export function FeedbackDetailDrawer() {
     enabled: !!selectedId,
   })
 
+  const invalidateFeedback = () => {
+    queryClient.invalidateQueries({ queryKey: ['feedback', selectedId] })
+    queryClient.invalidateQueries({ queryKey: ['feedback-list'] })
+  }
+
   const rerun = useMutation({
-    mutationFn: () => rerunFeedback(selectedId as string),
+    mutationFn: () => (isAdminScope ? rerunFeedbackAsAdmin : rerunFeedback)(selectedId as string),
     onSuccess: () => {
       toast.success('Re-analyzed with the latest prompt version.')
-      queryClient.invalidateQueries({ queryKey: ['feedback', selectedId] })
-      queryClient.invalidateQueries({ queryKey: ['feedback-list'] })
+      invalidateFeedback()
     },
     onError: () => toast.error('Re-run failed. Please try again.'),
+  })
+
+  const confirm = useMutation({
+    mutationFn: () => (isAdminScope ? confirmPredictionAsAdmin : confirmPrediction)(selectedId as string),
+    onSuccess: () => {
+      toast.success('Marked as reviewed — no GPT call made.')
+      invalidateFeedback()
+    },
+    onError: () => toast.error('Could not confirm. Please try again.'),
+  })
+
+  const askGpt = useMutation({
+    mutationFn: () => (isAdminScope ? reclassifyWithGptAsAdmin : reclassifyWithGpt)(selectedId as string),
+    onSuccess: () => {
+      toast.success('Re-classified with GPT.')
+      invalidateFeedback()
+    },
+    onError: () => toast.error('GPT re-classification failed. Please try again.'),
   })
 
   const prediction = feedback?.prediction
@@ -62,7 +89,16 @@ export function FeedbackDetailDrawer() {
               <>
                 <PredictionSummary prediction={prediction} />
 
-                {!isAdminScope && (
+                {prediction.needs_human_review ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="primary" size="sm" onClick={() => confirm.mutate()} disabled={confirm.isPending || askGpt.isPending}>
+                      {confirm.isPending ? 'Confirming…' : '✓ Trust it'}
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={() => askGpt.mutate()} disabled={confirm.isPending || askGpt.isPending}>
+                      {askGpt.isPending ? 'Asking GPT…' : 'Ask GPT instead'}
+                    </Button>
+                  </div>
+                ) : (
                   <Button variant="secondary" size="sm" onClick={() => rerun.mutate()} disabled={rerun.isPending}>
                     {rerun.isPending ? 'Re-analyzing…' : '↻ Re-run AI analysis'}
                   </Button>

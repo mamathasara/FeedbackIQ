@@ -24,6 +24,7 @@ OpenAI calls) so it still counts in dashboard metrics and listings, while
 """
 
 import logging
+import time
 import uuid
 from collections import defaultdict
 
@@ -34,7 +35,14 @@ from app.db.models.feedback import Feedback
 from app.db.session import SessionLocal
 from app.prompts import classifier_prompt
 from app.repositories import feedback_repo, prediction_repo, upload_repo
-from app.services import ai_service, contradiction_service, dashboard_service, duplicate_service, ingestion_service
+from app.services import (
+    ai_service,
+    contradiction_service,
+    dashboard_service,
+    duplicate_service,
+    ingestion_service,
+    ml_classifier_service,
+)
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -114,28 +122,79 @@ def _run(db: Session, upload_id: uuid.UUID) -> None:
     )
 
     # --- Running AI ---
+    # Hybrid ML + LLM (knowledge distillation): each row is first scored by the
+    # local ML classifier (ml_classifier_service). If its confidence clears
+    # ml_confidence_threshold, GPT is skipped for that row entirely; otherwise
+    # it falls into the same batched ai_service.classify_batch() call as before.
+    # See README: "Hybrid ML + LLM Classification".
     upload_repo.set_stage(db, upload, stage="running_ai", status="started")
     themes_by_id: dict[uuid.UUID, str] = {}
     sentiments_by_id: dict[uuid.UUID, str] = {}
     processed = 0
     duplicates_backfilled = 0
+    ml_handled_count = 0
+    gpt_handled_count = 0
     for batch_start in range(0, len(unique_rows), classifier_prompt.BATCH_SIZE):
         batch = unique_rows[batch_start : batch_start + classifier_prompt.BATCH_SIZE]
-        call_items = [{"id": str(row.id), "text": row.cleaned_text} for row in batch]
-        results = ai_service.classify_batch(call_items)
+
+        ml_outcomes: dict[uuid.UUID, tuple] = {}  # feedback_id -> (ClassificationResult, ms, confidence)
+        gpt_rows: list[Feedback] = []
+        for row in batch:
+            ml_started = time.perf_counter()
+            ml_result = ml_classifier_service.classify(row.cleaned_text)
+            ml_ms = max(int((time.perf_counter() - ml_started) * 1000), 1)
+
+            if ml_result is not None and ml_result["confidence"] >= settings.ml_confidence_threshold:
+                classification = ml_classifier_service.to_classification_result(
+                    item_id=str(row.id), category=ml_result["prediction"], confidence=ml_result["confidence"]
+                )
+                ml_outcomes[row.id] = (classification, ml_ms, ml_result["confidence"])
+            else:
+                logger.debug(
+                    "Upload %s: item %s falling back to GPT (ml_confidence=%s, threshold=%.2f)",
+                    upload_id, row.id,
+                    f"{ml_result['confidence']:.3f}" if ml_result else "no-model",
+                    settings.ml_confidence_threshold,
+                )
+                gpt_rows.append(row)
+
+        gpt_results: dict[uuid.UUID, tuple] = {}
+        if gpt_rows:
+            call_items = [{"id": str(row.id), "text": row.cleaned_text} for row in gpt_rows]
+            results = ai_service.classify_batch(call_items)
+            gpt_results = {row.id: result_tuple for row, result_tuple in zip(gpt_rows, results)}
+
         batch_backfilled = 0
-        for row, (result, processing_ms, raw_failed) in zip(batch, results):
-            prediction = prediction_repo.save_prediction(
-                db,
-                feedback_id=row.id,
-                result=result,
-                processing_time_ms=processing_ms,
-                prompt_version=classifier_prompt.PROMPT_VERSION,
-                model_name=settings.openai_model,
-                raw_llm_response=raw_failed,
-            )
-            themes_by_id[row.id] = result.theme
-            sentiments_by_id[row.id] = result.sentiment
+        for row in batch:
+            if row.id in ml_outcomes:
+                classification, processing_ms, ml_confidence = ml_outcomes[row.id]
+                prediction = prediction_repo.save_prediction(
+                    db,
+                    feedback_id=row.id,
+                    result=classification,
+                    processing_time_ms=processing_ms,
+                    prompt_version=classifier_prompt.PROMPT_VERSION,
+                    model_name=settings.openai_model,
+                    prediction_source="ML",
+                    ml_confidence=ml_confidence,
+                )
+                ml_handled_count += 1
+            else:
+                result, processing_ms, raw_failed = gpt_results[row.id]
+                prediction = prediction_repo.save_prediction(
+                    db,
+                    feedback_id=row.id,
+                    result=result,
+                    processing_time_ms=processing_ms,
+                    prompt_version=classifier_prompt.PROMPT_VERSION,
+                    model_name=settings.openai_model,
+                    raw_llm_response=raw_failed,
+                    prediction_source="GPT",
+                )
+                gpt_handled_count += 1
+
+            themes_by_id[row.id] = prediction.theme
+            sentiments_by_id[row.id] = prediction.sentiment
             processed += 1
 
             for duplicate_id in exact_duplicates_by_representative.get(row.id, []):
@@ -144,9 +203,17 @@ def _run(db: Session, upload_id: uuid.UUID) -> None:
 
         duplicates_backfilled += batch_backfilled
         upload_repo.increment_processed(db, upload, processed=len(batch) + batch_backfilled)
+
+    logger.info(
+        "Upload %s: %d item(s) handled by ML, %d by GPT (threshold=%.2f)",
+        upload_id, ml_handled_count, gpt_handled_count, settings.ml_confidence_threshold,
+    )
     upload_repo.set_stage(
         db, upload, stage="running_ai", status="completed",
-        detail=f"classified={processed}, exact_duplicates_backfilled={duplicates_backfilled}",
+        detail=(
+            f"classified={processed}, exact_duplicates_backfilled={duplicates_backfilled}, "
+            f"ml_handled={ml_handled_count}, gpt_handled={gpt_handled_count}"
+        ),
     )
 
     # --- Extracting Themes (theme-aware semantic dedup + contradiction detection) ---

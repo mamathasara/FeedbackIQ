@@ -28,7 +28,8 @@ from app.prompts._shared.schemas import (
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
-_client: OpenAI | None = None
+_client: OpenAI | None = None #lazy initialization
+
 
 
 def _get_client() -> OpenAI:

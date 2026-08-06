@@ -25,6 +25,8 @@ class PredictionOut(BaseModel):
     processing_time_ms: int | None
     prompt_version: str
     model_name: str
+    prediction_source: str
+    ml_confidence: float | None
     created_at: datetime.datetime
 
     model_config = {"from_attributes": True, "protected_namespaces": ()}

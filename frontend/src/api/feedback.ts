@@ -16,6 +16,18 @@ export async function rerunFeedback(feedbackId: string) {
   return res.data
 }
 
+export async function reclassifyWithGpt(feedbackId: string) {
+  const res = await apiClient.post<Prediction>(`/feedback/${feedbackId}/rerun`, null, {
+    params: { force_gpt: true },
+  })
+  return res.data
+}
+
+export async function confirmPrediction(feedbackId: string) {
+  const res = await apiClient.post<Prediction>(`/feedback/${feedbackId}/confirm`)
+  return res.data
+}
+
 export function exportFeedbackCsvUrl(uploadId?: string) {
   const base = `${apiClient.defaults.baseURL}/exports/feedback.csv`
   return uploadId ? `${base}?upload_id=${uploadId}` : base

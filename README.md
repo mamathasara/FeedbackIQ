@@ -24,6 +24,10 @@ through a SaaS-style analytics dashboard with duplicate/contradiction detection.
 - **Rich AI classification** — one structured call per batch tags category, sentiment,
   emotion, theme, urgency, severity, business impact, intent, a confidence score, an
   explanation, and a suggested action.
+- **Hybrid ML + LLM classification** — a local TF-IDF + Logistic Regression model, trained by
+  knowledge distillation from GPT's own past outputs, handles category for feedback it's
+  confident about; GPT is only called for the rest (see
+  [Hybrid ML + LLM Classification](#hybrid-ml--llm-classification) below).
 - **Live processing pipeline** — an animated 8-stage stepper (reading → cleaning → dedup →
   AI classification → theming → summary → save → dashboard-ready) so users watch large
   uploads progress in real time.
@@ -46,6 +50,7 @@ through a SaaS-style analytics dashboard with duplicate/contradiction detection.
 | **Backend** | FastAPI, SQLAlchemy 2.0, Alembic, Pydantic v2, cookie-based JWT auth |
 | **Database** | PostgreSQL |
 | **AI** | OpenAI structured outputs (strict JSON schemas), versioned prompt modules with few-shot examples |
+| **ML** | `scikit-learn` (TF-IDF + Logistic Regression), `joblib` — local student model, see below |
 | **Ingestion** | FastAPI `BackgroundTasks`, `openpyxl` (XLSX), `rapidfuzz` (fuzzy pre-filter) |
 
 ---
@@ -94,6 +99,76 @@ prediction per row, so re-running AI analysis keeps full history instead of clob
   in" / "Login failed"* — too low to ever reach LLM confirmation. Fixed by sending every pair
   within a theme bucket straight to the LLM, since theme-grouping already does the real
   cost-cutting (see `duplicate_service.py`).
+
+## Hybrid ML + LLM Classification
+
+Every category GPT has ever assigned is a labelled training example sitting in
+`ai_predictions`. `backend/train_model.py` uses that history to train a lightweight
+classifier that now runs *ahead of* GPT in the pipeline: confident predictions skip the LLM
+call entirely, and only the rows the local model is unsure about still go to GPT.
+
+**Knowledge distillation.** GPT is the **teacher model** — it has no size or latency budget
+per call and produces the rich, multi-field classification (category, sentiment, emotion,
+theme, urgency, severity, business impact, intent). The local model is the **student
+model**: it only learns the one field with the best labels-per-dollar ratio (category), by
+training directly on the teacher's past outputs rather than on any hand-labeled set.
+
+**Why TF-IDF.** Customer feedback categorization is largely a bag-of-words problem — "crashed
+this app", "please add support for" — for which sparse, word/bigram frequency features are
+already a strong signal, are instant to compute, and cost nothing at inference time. There's
+no need for contextual embeddings to separate "Bug" from "Feature Request" from "Praise".
+
+**Why Logistic Regression.** It's linear over those TF-IDF features (weights map directly
+back to words → interpretable, unlike a GPT judgment), trains in milliseconds even on
+thousands of rows, and its `predict_proba` output is exactly the confidence score the
+threshold-based fallback needs — a plain `Pipeline([TfidfVectorizer, LogisticRegression])`,
+no deep learning.
+
+**Two-tier confidence gate.** For each item, `ml_classifier_service.classify()` scores it
+first:
+
+```
+ML confidence >= ML_HIGH_CONFIDENCE_THRESHOLD (default 0.8)
+    → use the ML category prediction, skip GPT      (prediction_source="ML", needs_human_review=False)
+ML confidence >= ML_CONFIDENCE_THRESHOLD (default 0.5), but below the high bar
+    → still skip GPT, still prediction_source="ML"  — but needs_human_review=True
+else
+    → call GPT exactly as before                     (prediction_source="GPT")
+```
+
+The second tier exists because calibration on held-out data showed accuracy does *not*
+cleanly improve between 0.5 and 0.8 at current data volume (flat around 60-67% per band,
+not a clean curve) — moving the single cutoff higher wouldn't have reliably fixed a wrong
+answer at, say, 0.51 confidence, since 0.7-0.8 confidence wasn't meaningfully more accurate
+either. Rather than pretend a threshold number solves that, medium-confidence ML answers
+still save the GPT call but are flagged for review instead of presented with unqualified
+trust: a ⚠ badge in the feedback table, a "Needs review only" filter, and a "Needs Review"
+count on the dashboard's KPI row (see `FeedbackTable.tsx`, `KpiRow.tsx`).
+
+Every `AIPrediction` row now records which model actually produced it (`prediction_source`)
+and, for ML rows, the model's own confidence (`ml_confidence`) — visible on the dashboard's
+**ML vs GPT** card (total predictions, split by source, average ML confidence). Duplicate
+detection, contradiction detection, and the rest of the pipeline run identically regardless
+of which model classified a row.
+
+**Advantages**
+- Every ML-handled row is one fewer OpenAI call — directly cuts cost and latency at scale.
+- Fully interpretable: `pipeline.named_steps["clf"].coef_` shows exactly which words drove a
+  category decision, unlike a GPT explanation string.
+- No new infrastructure — `scikit-learn` + `joblib`, no vector DB, no GPU, no separate
+  inference service.
+
+**Limitations**
+- Category-only today. When the ML model handles a row, its sentiment/emotion/theme/urgency/
+  severity/business_impact/intent fields are explicit neutral placeholders, not real
+  judgments — see `ml_classifier_service.to_classification_result()`. Extending distillation
+  to more fields is future work.
+- No trained model ships with the repo and there's no auto-retrain schedule; run
+  `python train_model.py` manually after enough GPT-classified feedback has accumulated
+  (10+ samples minimum). Until then every row falls back to GPT, unchanged from before.
+- Trained on GPT's own outputs, so it inherits GPT's biases/blind spots on category — it
+  cannot exceed the teacher's accuracy, only approximate it cheaply for the easy majority of
+  cases.
 
 ## Evaluation
 
@@ -144,6 +219,16 @@ npm run dev
 Then register at `/register`, upload `backend/eval/seed_feedback_dataset.csv` from the
 **Upload** page, and watch it flow through the dashboard.
 
+Once enough feedback has been classified by GPT (10+ items), train the local ML classifier
+so the pipeline starts skipping GPT on confident predictions:
+
+```bash
+cd backend && python train_model.py   # trains + saves models/category_classifier.joblib
+```
+
+Re-run it periodically as more GPT-labelled feedback accumulates — see
+[Hybrid ML + LLM Classification](#hybrid-ml--llm-classification).
+
 ---
 
 ## Project layout
@@ -153,9 +238,11 @@ backend/
   app/
     prompts/          versioned prompt modules (PROMPT_VERSION, few-shots, JSON schemas)
     db/models/         SQLAlchemy models, incl. the versioned ai_predictions schema
-    services/           ai_service, pipeline_service, duplicate_service,
+    services/           ai_service, ml_classifier_service, pipeline_service, duplicate_service,
                          contradiction_service, dashboard_service
     api/v1/endpoints/    auth, uploads, feedback, dashboard, exports, admin
+  train_model.py        trains the local TF-IDF + Logistic Regression category model
+  models/                trained model artifacts (category_classifier.joblib), gitignored
   eval/
     eval_dataset.json    31-item hand-labeled gold set
     run_eval.py          evaluation harness
@@ -180,6 +267,10 @@ frontend/
 - Background jobs run in-process (FastAPI `BackgroundTasks`); a distributed queue
   (Celery/Redis) is the natural upgrade for multi-instance deployment.
 - Dedup/contradiction detection is scoped within a single upload batch, not cross-batch/all-time.
+- The ML student model must be trained/retrained manually (`python train_model.py`); there's
+  no scheduled retraining job yet. The ML gate applies to every ingestion path (CSV/XLSX
+  upload, paste, and single-feedback entry, plus re-running an existing item) via the shared
+  `ml_classifier_service.classify_with_gate()` helper.
 
 ## License
 

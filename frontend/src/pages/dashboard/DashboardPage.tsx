@@ -8,6 +8,7 @@ import { EmotionDistributionCard } from '@/features/dashboard/EmotionDistributio
 import { TopThemesCard } from '@/features/dashboard/TopThemesCard'
 import { FeatureRequestRankingCard } from '@/features/dashboard/FeatureRequestRankingCard'
 import { BugLeaderboardCard } from '@/features/dashboard/BugLeaderboardCard'
+import { MLGptSplitCard } from '@/features/dashboard/MLGptSplitCard'
 import { FeedbackTable } from '@/features/feedback/FeedbackTable'
 
 function Section({ children, delay = 0 }: { children: React.ReactNode; delay?: number }) {
@@ -48,6 +49,10 @@ export function DashboardPage() {
           <FeatureRequestRankingCard data={data?.data} isLoading={isLoading} />
           <BugLeaderboardCard data={data?.data} isLoading={isLoading} />
         </div>
+      </Section>
+
+      <Section delay={0.22}>
+        <MLGptSplitCard data={data?.data} isLoading={isLoading} />
       </Section>
 
       <Section delay={0.25}>

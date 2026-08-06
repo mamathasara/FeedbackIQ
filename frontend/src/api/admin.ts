@@ -1,5 +1,5 @@
 import { apiClient } from './client'
-import type { DashboardData, Feedback, Upload, User } from './types'
+import type { DashboardData, Feedback, Prediction, Upload, User } from './types'
 
 export interface UsageStats {
   total_users: number
@@ -56,6 +56,23 @@ export async function deleteUser(userId: string) {
 
 export async function deleteFeedbackAsAdmin(feedbackId: string) {
   await apiClient.delete(`/admin/feedback/${feedbackId}`)
+}
+
+export async function confirmPredictionAsAdmin(feedbackId: string) {
+  const res = await apiClient.post<Prediction>(`/admin/feedback/${feedbackId}/confirm`)
+  return res.data
+}
+
+export async function rerunFeedbackAsAdmin(feedbackId: string) {
+  const res = await apiClient.post<Prediction>(`/admin/feedback/${feedbackId}/rerun`)
+  return res.data
+}
+
+export async function reclassifyWithGptAsAdmin(feedbackId: string) {
+  const res = await apiClient.post<Prediction>(`/admin/feedback/${feedbackId}/rerun`, null, {
+    params: { force_gpt: true },
+  })
+  return res.data
 }
 
 export async function deleteUploadAsAdmin(uploadId: string) {

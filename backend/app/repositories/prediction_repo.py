@@ -21,10 +21,16 @@ def save_prediction(
     prompt_version: str,
     model_name: str,
     raw_llm_response: str | None = None,
+    prediction_source: str = "GPT",
+    ml_confidence: float | None = None,
 ) -> AIPrediction:
     """Inserts a new current prediction, flipping any previous current row to False first —
     this is what makes re-run analysis produce an auditable version history instead of an
-    overwrite."""
+    overwrite.
+
+    prediction_source/ml_confidence record knowledge-distillation provenance: "GPT" for the
+    normal LLM path, "ML" when pipeline_service's local classifier handled it instead (see
+    ml_classifier_service.py)."""
     _deactivate_current(db, feedback_id)
 
     prediction = AIPrediction(
@@ -45,9 +51,21 @@ def save_prediction(
         prompt_version=prompt_version,
         model_name=model_name,
         raw_llm_response={"raw": raw_llm_response} if raw_llm_response else None,
+        prediction_source=prediction_source,
+        ml_confidence=ml_confidence,
         is_current=True,
     )
     db.add(prediction)
+    db.commit()
+    db.refresh(prediction)
+    return prediction
+
+
+def mark_reviewed(db: Session, prediction: AIPrediction) -> AIPrediction:
+    """A human confirmed a needs-review prediction is fine as-is — clears the flag in
+    place rather than inserting a new versioned row, since no new classification
+    happened; a person just signed off on the existing one."""
+    prediction.needs_human_review = False
     db.commit()
     db.refresh(prediction)
     return prediction
@@ -78,6 +96,8 @@ def copy_prediction(db: Session, *, source: AIPrediction, feedback_id: uuid.UUID
         prompt_version=source.prompt_version,
         model_name=source.model_name,
         raw_llm_response={"copied_from_feedback_id": str(source.feedback_id)},
+        prediction_source=source.prediction_source,
+        ml_confidence=source.ml_confidence,
         is_current=True,
     )
     db.add(prediction)

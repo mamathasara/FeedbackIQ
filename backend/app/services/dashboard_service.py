@@ -49,6 +49,11 @@ def build_snapshot(db: Session, *, user_id: uuid.UUID | None, upload_id: uuid.UU
     severity_map = {"Minor": 1, "Moderate": 4, "Major": 7, "Blocker": 10}
     feature_requests = Counter()
     bug_themes: dict[str, dict] = {}
+    prediction_source_counts = Counter()
+    ml_confidences = []
+    needs_review_count = 0
+    ml_trusted_count = 0
+    ml_needs_review_count = 0
 
     for feedback, pred in rows:
         category_counts[pred.category] += 1
@@ -59,6 +64,16 @@ def build_snapshot(db: Session, *, user_id: uuid.UUID | None, upload_id: uuid.UU
         sentiment_by_theme[pred.theme][pred.sentiment] += 1
         confidences.append(pred.confidence_score)
         severity_scores.append(severity_map.get(pred.severity, 1))
+        prediction_source_counts[pred.prediction_source] += 1
+        if pred.prediction_source == "ML" and pred.ml_confidence is not None:
+            ml_confidences.append(pred.ml_confidence)
+        if pred.needs_human_review:
+            needs_review_count += 1
+        if pred.prediction_source == "ML":
+            if pred.needs_human_review:
+                ml_needs_review_count += 1
+            else:
+                ml_trusted_count += 1
 
         if pred.category == "Feature Request":
             feature_requests[pred.theme] += 1
@@ -98,6 +113,21 @@ def build_snapshot(db: Session, *, user_id: uuid.UUID | None, upload_id: uuid.UU
     ]
     top_themes = [{"theme": theme, "count": count} for theme, count in theme_counts.most_common(10)]
 
+    ml_handled = prediction_source_counts.get("ML", 0)
+    gpt_handled = prediction_source_counts.get("GPT", 0)
+    ml_vs_gpt = {
+        "total_predictions": total,
+        "ml_handled": ml_handled,
+        "gpt_handled": gpt_handled,
+        "ml_percentage": round(ml_handled / total * 100, 1) if total else 0,
+        "gpt_percentage": round(gpt_handled / total * 100, 1) if total else 0,
+        "avg_ml_confidence": round(sum(ml_confidences) / len(ml_confidences), 3) if ml_confidences else None,
+        "ml_trusted": ml_trusted_count,
+        "ml_needs_review": ml_needs_review_count,
+        "ml_trusted_percentage": round(ml_trusted_count / total * 100, 1) if total else 0,
+        "ml_needs_review_percentage": round(ml_needs_review_count / total * 100, 1) if total else 0,
+    }
+
     aggregate_for_summary = {
         "theme_counts": dict(theme_counts),
         "sentiment_by_theme": {theme: dict(counts) for theme, counts in sentiment_by_theme.items()},
@@ -128,6 +158,7 @@ def build_snapshot(db: Session, *, user_id: uuid.UUID | None, upload_id: uuid.UU
             "avg_severity": round(sum(severity_scores) / len(severity_scores), 1) if severity_scores else 0,
             "duplicate_groups": duplicate_group_count,
             "contradictions": contradiction_count,
+            "needs_review": needs_review_count,
         },
         "category_breakdown": [{"category": c, "count": n} for c, n in category_counts.most_common()],
         "sentiment_distribution": [{"sentiment": s, "count": n} for s, n in sentiment_counts.most_common()],
@@ -136,6 +167,7 @@ def build_snapshot(db: Session, *, user_id: uuid.UUID | None, upload_id: uuid.UU
         "feature_request_ranking": feature_request_ranking,
         "bug_leaderboard": bug_leaderboard,
         "key_signals": key_signals,
+        "ml_vs_gpt": ml_vs_gpt,
     }
     return snapshot
 

@@ -11,7 +11,7 @@ from app.prompts import classifier_prompt
 from app.repositories import feedback_repo, prediction_repo, upload_repo
 from app.schemas.feedback import FeedbackOut, PredictionOut, SingleFeedbackRequest, SingleFeedbackResponse
 from app.schemas.upload import PasteFeedbackRequest, UploadOut
-from app.services import ai_service, dashboard_service, ingestion_service, pipeline_service
+from app.services import ai_service, dashboard_service, ingestion_service, ml_classifier_service, pipeline_service
 
 router = APIRouter(tags=["feedback"])
 settings = get_settings()
@@ -34,8 +34,9 @@ def submit_single_feedback(
     feedback.cleaned_text = cleaned
     db.commit()
 
-    results = ai_service.classify_batch([{"id": str(feedback.id), "text": cleaned}])
-    result, processing_ms, raw_failed = results[0]
+    result, processing_ms, raw_failed, source, ml_confidence = ml_classifier_service.classify_with_gate(
+        str(feedback.id), cleaned
+    )
     prediction = prediction_repo.save_prediction(
         db,
         feedback_id=feedback.id,
@@ -44,6 +45,8 @@ def submit_single_feedback(
         prompt_version=classifier_prompt.PROMPT_VERSION,
         model_name=settings.openai_model,
         raw_llm_response=raw_failed,
+        prediction_source=source,
+        ml_confidence=ml_confidence,
     )
 
     upload_repo.increment_processed(db, upload, processed=1)
@@ -108,14 +111,27 @@ def get_feedback(feedback_id: uuid.UUID, db: Session = Depends(get_db), user: Us
 
 
 @router.post("/feedback/{feedback_id}/rerun", response_model=PredictionOut)
-def rerun_feedback(feedback_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def rerun_feedback(
+    feedback_id: uuid.UUID,
+    force_gpt: bool = False,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """force_gpt=true is the "ask GPT instead" action on a needs-review ML prediction —
+    it must bypass classify_with_gate entirely, since re-running the same borderline text
+    through the gate would likely just hand back the same ML answer that was in question."""
     row = feedback_repo.get(db, feedback_id, user.id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback not found")
 
     text = row.cleaned_text or row.raw_text
-    results = ai_service.classify_batch([{"id": str(row.id), "text": text}])
-    result, processing_ms, raw_failed = results[0]
+    if force_gpt:
+        result, processing_ms, raw_failed = ai_service.classify_batch([{"id": str(row.id), "text": text}])[0]
+        source, ml_confidence = "GPT", None
+    else:
+        result, processing_ms, raw_failed, source, ml_confidence = ml_classifier_service.classify_with_gate(
+            str(row.id), text
+        )
     prediction = prediction_repo.save_prediction(
         db,
         feedback_id=row.id,
@@ -124,5 +140,22 @@ def rerun_feedback(feedback_id: uuid.UUID, db: Session = Depends(get_db), user: 
         prompt_version=classifier_prompt.PROMPT_VERSION,
         model_name=settings.openai_model,
         raw_llm_response=raw_failed,
+        prediction_source=source,
+        ml_confidence=ml_confidence,
     )
     return prediction
+
+
+@router.post("/feedback/{feedback_id}/confirm", response_model=PredictionOut)
+def confirm_feedback_prediction(
+    feedback_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(get_current_user)
+):
+    """The "trust it" action on a needs-review prediction — a human signs off on the
+    existing answer without spending a GPT call on it."""
+    row = feedback_repo.get(db, feedback_id, user.id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback not found")
+    prediction = feedback_repo.current_prediction_for(db, feedback_id)
+    if prediction is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No prediction to confirm")
+    return prediction_repo.mark_reviewed(db, prediction)

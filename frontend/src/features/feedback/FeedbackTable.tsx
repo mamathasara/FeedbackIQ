@@ -63,6 +63,7 @@ export function FeedbackTable({
   const [sentiment, setSentiment] = useState(ALL)
   const [urgency, setUrgency] = useState(ALL)
   const [theme, setTheme] = useState(ALL)
+  const [reviewOnly, setReviewOnly] = useState(false)
   const openDrawer = useUiStore((s) => s.openFeedbackDrawer)
   const queryClient = useQueryClient()
   const resolvedQueryKey = queryKey ?? ['feedback-list', uploadId]
@@ -88,13 +89,14 @@ export function FeedbackTable({
         if (sentiment !== ALL && row.prediction?.sentiment !== sentiment) return false
         if (urgency !== ALL && row.prediction?.urgency !== urgency) return false
         if (theme !== ALL && row.prediction?.theme !== theme) return false
+        if (reviewOnly && !row.prediction?.needs_human_review) return false
         return true
       }),
-    [data, category, sentiment, urgency, theme],
+    [data, category, sentiment, urgency, theme, reviewOnly],
   )
 
   const hasAnyFeedback = (data ?? []).length > 0
-  const hasActiveFilter = [category, sentiment, urgency, theme].some((f) => f !== ALL)
+  const hasActiveFilter = [category, sentiment, urgency, theme].some((f) => f !== ALL) || reviewOnly
 
   return (
     <Card className="p-5">
@@ -105,6 +107,10 @@ export function FeedbackTable({
           <FilterSelect label="Sentiment" value={sentiment} onChange={setSentiment} options={Object.keys(SENTIMENT_COLORS)} />
           <FilterSelect label="Urgency" value={urgency} onChange={setUrgency} options={Object.keys(URGENCY_STYLES)} />
           <FilterSelect label="Theme" value={theme} onChange={setTheme} options={CANONICAL_THEMES} />
+          <label className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-2 py-1.5 text-xs">
+            <input type="checkbox" checked={reviewOnly} onChange={(e) => setReviewOnly(e.target.checked)} />
+            ⚠ Needs review only
+          </label>
           {showExport && (
             <a href={exportFeedbackCsvUrl(uploadId)} target="_blank" rel="noreferrer">
               <Button variant="secondary" size="sm">
@@ -160,8 +166,13 @@ export function FeedbackTable({
                   </td>
                   <td className="py-2.5 pr-3">
                     {row.prediction ? (
-                      <span>
+                      <span className="inline-flex items-center gap-1">
                         {CATEGORY_ICONS[row.prediction.category] ?? '📋'} {row.prediction.category}
+                        {row.prediction.needs_human_review && (
+                          <span title="Flagged for human review" className="text-amber-500">
+                            ⚠
+                          </span>
+                        )}
                       </span>
                     ) : (
                       <span className="text-xs text-[var(--color-ink-muted)]">processing…</span>

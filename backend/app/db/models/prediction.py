@@ -1,7 +1,7 @@
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -29,6 +29,7 @@ class AIPrediction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             unique=True,
             postgresql_where="is_current = true",
         ),
+        CheckConstraint("prediction_source IN ('ML', 'GPT')", name="ck_ai_predictions_prediction_source"),
     )
 
     feedback_id: Mapped[uuid.UUID] = mapped_column(
@@ -53,6 +54,12 @@ class AIPrediction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     prompt_version: Mapped[str] = mapped_column(String(30), nullable=False)
     model_name: Mapped[str] = mapped_column(String(50), nullable=False)
     raw_llm_response: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+    # Knowledge-distillation provenance: which model actually produced this row.
+    # "GPT" is the teacher (full classification), "ML" is the local TF-IDF +
+    # Logistic Regression student (category only — see ml_classifier_service.py).
+    prediction_source: Mapped[str] = mapped_column(String(10), nullable=False, server_default="GPT")
+    ml_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
