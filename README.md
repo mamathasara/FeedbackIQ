@@ -217,7 +217,10 @@ npm run dev
 ```
 
 Then register at `/register`, upload `backend/eval/seed_feedback_dataset.csv` from the
-**Upload** page, and watch it flow through the dashboard.
+**Upload** page, and watch it flow through the dashboard. `backend/eval/balanced_feedback_dataset.csv`
+is a second demo set with an even spread across categories — upload it too if you're heading
+toward training the ML classifier next, since a stratified train/val split needs enough
+GPT-labelled examples per category (see `train_model.py`'s `MIN_SAMPLES_FOR_STRATIFY`).
 
 Once enough feedback has been classified by GPT (10+ items), train the local ML classifier
 so the pipeline starts skipping GPT on confident predictions:
@@ -239,7 +242,7 @@ backend/
     prompts/          versioned prompt modules (PROMPT_VERSION, few-shots, JSON schemas)
     db/models/         SQLAlchemy models, incl. the versioned ai_predictions schema
     services/           ai_service, ml_classifier_service, pipeline_service, duplicate_service,
-                         contradiction_service, dashboard_service
+                         contradiction_service, dashboard_service, ingestion_service, auth_service
     api/v1/endpoints/    auth, uploads, feedback, dashboard, exports, admin
   train_model.py        trains the local TF-IDF + Logistic Regression category model
   models/                trained model artifacts (category_classifier.joblib), gitignored
@@ -247,7 +250,9 @@ backend/
     eval_dataset.json    31-item hand-labeled gold set
     run_eval.py          evaluation harness
     reports/             timestamped before/after eval reports
-    seed_feedback_dataset.csv   135-row realistic demo dataset
+    seed_feedback_dataset.csv       135-row realistic demo dataset
+    balanced_feedback_dataset.csv   demo set balanced across categories, for building up
+                                     enough GPT-labelled data per class before training the ML model
 frontend/
   src/
     features/            dashboard, upload, feedback, admin — feature-scoped components
