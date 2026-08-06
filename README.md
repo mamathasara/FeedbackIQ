@@ -163,10 +163,21 @@ of which model classified a row.
   inference service.
 
 **Limitations**
-- Category-only today. When the ML model handles a row, its sentiment/emotion/theme/urgency/
-  severity/business_impact/intent fields are explicit neutral placeholders, not real
-  judgments — see `ml_classifier_service.to_classification_result()`. Extending distillation
-  to more fields is future work.
+- Category is the only field the trained model predicts. Extending distillation to more
+  fields was tried and measured, not assumed: a from-scratch experiment training the same
+  TF-IDF + Logistic Regression recipe on ~400 real GPT-labelled sentiment examples got 52%
+  accuracy at the same 0.5 confidence bar that gets category to 83% — barely above guessing
+  the majority class — so sentiment (and by extension theme/business_impact, which need more
+  contextual judgment than sentiment) isn't a good candidate for a second trained model yet.
+- Every other field (sentiment, emotion, urgency, severity, business_impact, intent, theme)
+  on an ML-sourced row comes from `heuristic_classifier.py` — static keyword matching against
+  the feedback text (e.g. "crashed"/"data loss" → Critical urgency, "slow"/"lag" → Performance
+  & Speed theme), not a trained or GPT judgment. It exists so an ML row's fields are at least
+  related to what the feedback actually says, instead of an identical constant on every row —
+  but it makes no accuracy claim and is never treated as verified: `dashboard_service.py`
+  still excludes these fields from every aggregate for ML-sourced rows (gated on
+  `prediction_source`), and the feedback table / detail drawer mark them with a dashed
+  indicator and an "est." tag rather than showing them identically to a GPT-confirmed value.
 - No trained model ships with the repo and there's no auto-retrain schedule; run
   `python train_model.py` manually after enough GPT-classified feedback has accumulated
   (10+ samples minimum). Until then every row falls back to GPT, unchanged from before.

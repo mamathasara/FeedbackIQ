@@ -179,19 +179,48 @@ export function FeedbackTable({
                     )}
                   </td>
                   <td className="py-2.5 pr-3">
-                    {row.prediction && <SentimentPill sentiment={row.prediction.sentiment} />}
+                    {row.prediction && (
+                      <SentimentPill
+                        sentiment={row.prediction.sentiment}
+                        estimated={row.prediction.prediction_source === 'ML'}
+                      />
+                    )}
                   </td>
                   <td className="py-2.5 pr-3">
-                    {row.prediction && (
+                    {row.prediction &&
+                      (() => {
+                        const estimated = row.prediction.prediction_source === 'ML'
+                        return (
+                          <span
+                            className={`text-xs font-medium ${estimated ? 'opacity-70' : ''}`}
+                            style={{ color: URGENCY_STYLES[row.prediction.urgency]?.color }}
+                            title={estimated ? 'Keyword-based estimate — not GPT-verified' : undefined}
+                          >
+                            {row.prediction.urgency}
+                            {estimated && <span className="text-[var(--color-ink-muted)]">~</span>}
+                          </span>
+                        )
+                      })()}
+                  </td>
+                  <td className="py-2.5 pr-3 text-xs">
+                    {!row.prediction ? (
+                      '—'
+                    ) : (
                       <span
-                        className="text-xs font-medium"
-                        style={{ color: URGENCY_STYLES[row.prediction.urgency]?.color }}
+                        className={row.prediction.prediction_source === 'ML' ? 'opacity-70' : ''}
+                        title={
+                          row.prediction.prediction_source === 'ML'
+                            ? 'Keyword-based estimate — not GPT-verified'
+                            : undefined
+                        }
                       >
-                        {row.prediction.urgency}
+                        {row.prediction.theme}
+                        {row.prediction.prediction_source === 'ML' && (
+                          <span className="text-[var(--color-ink-muted)]"> ~</span>
+                        )}
                       </span>
                     )}
                   </td>
-                  <td className="py-2.5 pr-3 text-xs">{row.prediction?.theme ?? '—'}</td>
                   <td className="py-2.5 pr-3 text-xs text-[var(--color-ink-muted)]">{row.source_label || '—'}</td>
                   <td className="py-2.5 pr-3 text-[var(--color-ink-secondary)]">
                     {truncate(row.raw_text, 60)} →

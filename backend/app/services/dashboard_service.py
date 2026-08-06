@@ -57,13 +57,7 @@ def build_snapshot(db: Session, *, user_id: uuid.UUID | None, upload_id: uuid.UU
 
     for feedback, pred in rows:
         category_counts[pred.category] += 1
-        sentiment_counts[pred.sentiment] += 1
-        urgency_counts[pred.urgency] += 1
-        emotion_counts[pred.emotion] += 1
-        theme_counts[pred.theme] += 1
-        sentiment_by_theme[pred.theme][pred.sentiment] += 1
         confidences.append(pred.confidence_score)
-        severity_scores.append(severity_map.get(pred.severity, 1))
         prediction_source_counts[pred.prediction_source] += 1
         if pred.prediction_source == "ML" and pred.ml_confidence is not None:
             ml_confidences.append(pred.ml_confidence)
@@ -74,6 +68,22 @@ def build_snapshot(db: Session, *, user_id: uuid.UUID | None, upload_id: uuid.UU
                 ml_needs_review_count += 1
             else:
                 ml_trusted_count += 1
+
+        # The ML "student" model predicts category only (see README: Hybrid ML + LLM
+        # Classification / limitations) — on an ML-sourced row, sentiment/emotion/urgency/
+        # severity/theme are hardcoded neutral placeholders, not real judgments. Folding
+        # them into these aggregates would skew every distribution below toward
+        # Neutral/Other/Low in direct proportion to how many rows ML handles, so ML rows
+        # are excluded here; only their (real) category is counted above.
+        if pred.prediction_source == "ML":
+            continue
+
+        sentiment_counts[pred.sentiment] += 1
+        urgency_counts[pred.urgency] += 1
+        emotion_counts[pred.emotion] += 1
+        theme_counts[pred.theme] += 1
+        sentiment_by_theme[pred.theme][pred.sentiment] += 1
+        severity_scores.append(severity_map.get(pred.severity, 1))
 
         if pred.category == "Feature Request":
             feature_requests[pred.theme] += 1

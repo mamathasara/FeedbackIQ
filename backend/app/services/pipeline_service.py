@@ -146,7 +146,8 @@ def _run(db: Session, upload_id: uuid.UUID) -> None:
 
             if ml_result is not None and ml_result["confidence"] >= settings.ml_confidence_threshold:
                 classification = ml_classifier_service.to_classification_result(
-                    item_id=str(row.id), category=ml_result["prediction"], confidence=ml_result["confidence"]
+                    item_id=str(row.id), text=row.cleaned_text,
+                    category=ml_result["prediction"], confidence=ml_result["confidence"],
                 )
                 ml_outcomes[row.id] = (classification, ml_ms, ml_result["confidence"])
             else:

@@ -19,7 +19,7 @@ import joblib
 
 from app.core.config import get_settings
 from app.prompts._shared.schemas import ClassificationResult
-from app.services import ai_service
+from app.services import ai_service, heuristic_classifier
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -76,16 +76,20 @@ def classify(text: str) -> dict | None:
     return {"prediction": prediction, "confidence": confidence}
 
 
-def to_classification_result(*, item_id: str, category: str, confidence: float) -> ClassificationResult:
+def to_classification_result(*, item_id: str, text: str, category: str, confidence: float) -> ClassificationResult:
     """
     Wraps an ML category prediction in the same ClassificationResult shape GPT
     returns, so pipeline_service can save it through the existing
     prediction_repo.save_prediction() call unchanged.
 
-    The model is category-only today (see README limitations), so every other
-    field is an explicit neutral placeholder rather than a guess GPT would
-    otherwise have made — never presented as an actual sentiment/theme/etc.
-    judgment.
+    The model is category-only today (see README limitations) — sentiment/
+    emotion/urgency/severity/business_impact/intent/theme are filled in by
+    heuristic_classifier's keyword matching, not a second trained model (a
+    from-scratch experiment on real GPT-labelled sentiment data barely beat
+    guessing the majority class, well short of category's accuracy — see
+    README). These stay unverified estimates, not GPT-equivalent judgments:
+    dashboard_service.py still excludes them from aggregates for ML-sourced
+    rows, and the frontend marks them as estimates rather than confirmed.
 
     Confidence between ml_confidence_threshold and ml_high_confidence_threshold
     still skips GPT (keeps the cost saving) but sets needs_human_review=True —
@@ -95,11 +99,12 @@ def to_classification_result(*, item_id: str, category: str, confidence: float) 
     """
     settings = get_settings()
     needs_review = confidence < settings.ml_high_confidence_threshold
+    estimated = heuristic_classifier.estimate_fields(text, category)
 
     explanation = (
         "Category classified by the local ML model (TF-IDF + Logistic Regression); GPT "
-        "was skipped because confidence met the configured threshold. Sentiment, theme, "
-        "and other fields are neutral placeholders, not GPT judgments."
+        "was skipped because confidence met the configured threshold. Sentiment/emotion/"
+        "urgency/severity/business_impact/theme are keyword-based estimates, not GPT judgments."
     )
     suggested_action = "No GPT-generated action for this item — ML handled category only."
     if needs_review:
@@ -109,13 +114,13 @@ def to_classification_result(*, item_id: str, category: str, confidence: float) 
     return ClassificationResult(
         id=item_id,
         category=category,
-        sentiment="Neutral",
-        emotion="Neutral",
-        urgency="Low",
-        severity="Minor",
-        business_impact="None",
-        intent="Other",
-        theme="Other",
+        sentiment=estimated["sentiment"],
+        emotion=estimated["emotion"],
+        urgency=estimated["urgency"],
+        severity=estimated["severity"],
+        business_impact=estimated["business_impact"],
+        intent=estimated["intent"],
+        theme=estimated["theme"],
         confidence=round(confidence * 100),
         explanation=explanation,
         suggested_action=suggested_action,
@@ -141,7 +146,7 @@ def classify_with_gate(item_id: str, text: str) -> tuple[ClassificationResult, i
 
     if ml_result is not None and ml_result["confidence"] >= settings.ml_confidence_threshold:
         classification = to_classification_result(
-            item_id=item_id, category=ml_result["prediction"], confidence=ml_result["confidence"]
+            item_id=item_id, text=text, category=ml_result["prediction"], confidence=ml_result["confidence"]
         )
         return classification, ml_ms, None, "ML", ml_result["confidence"]
 
